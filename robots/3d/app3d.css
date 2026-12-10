@@ -252,6 +252,38 @@ body.pres .btn-lg { font-size: 1.35rem; padding: .9rem 2.2rem; }
 .alert.is-live { box-shadow: 0 0 0 1px #34d399 inset; }
 .tabs button { padding: .5rem .45rem; font-size: .92rem; }
 body.pres .vtl { max-width: min(40rem, 50vw); } body.pres .livebar { font-size: 1.1rem; } body.pres .lb-chip { font-size: 1.05rem; } body.pres .lb-t { font-size: 1.02rem; }
+
+/* ---- clean live view: the 3D scene fills the screen (presentation / ?live=1) ---- */
+.live-chrome { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
+.live-sim { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 8.5rem); padding: 3px 10px; border-radius: 999px; background: rgba(24, 6, 16, .62); border: 1px solid rgba(255, 77, 141, .8); color: #fff; font-weight: 800; font-size: 12px; line-height: 1.3; letter-spacing: .02em; white-space: nowrap; }
+.live-sim span { overflow: hidden; text-overflow: ellipsis; }
+.live-sim .pulse-dot { width: 7px; height: 7px; }
+.live-restore { pointer-events: auto; position: absolute; top: max(8px, env(safe-area-inset-top)); inset-inline-end: max(8px, env(safe-area-inset-inline-end)); border: 1px solid rgba(192, 132, 252, .7); background: rgba(8, 8, 22, .55); color: #fff; border-radius: 999px; padding: 4px 10px; font: 700 12px/1.2 inherit; cursor: pointer; }
+.live-restore:hover { background: rgba(40, 16, 70, .8); }
+.live-wm { position: absolute; bottom: max(6px, env(safe-area-inset-bottom)); inset-inline-end: max(8px, env(safe-area-inset-inline-end)); font: 700 11px/1.2 var(--mono, ui-monospace, Menlo, monospace); color: rgba(255, 255, 255, .78); letter-spacing: .03em; text-shadow: 0 1px 2px rgba(0, 0, 0, .85); }
+body.clean { overflow: hidden !important; }
+body.clean .top,
+body.clean .panel,
+body.clean #hud,
+body.clean .foot,
+body.clean .vtl,
+body.clean .camtools,
+body.clean .m-dock,
+body.clean .m-sheet,
+body.clean #toast,
+body.clean .skip { display: none !important; }
+body.clean .view { position: fixed !important; inset: 0 !important; width: auto !important; height: 100dvh !important; min-height: 100dvh !important; max-height: none !important; z-index: 80; }
+body.clean .lbl-robot { min-width: 0; padding: 2px 6px; background: rgba(8, 8, 22, .38); border: 1px solid rgba(103, 232, 249, .45); box-shadow: none; opacity: .72; border-radius: 6px; }
+body.clean .lbl-robot .lr-top { font-size: 11px; gap: 4px; }
+body.clean .lbl-robot .rs,
+body.clean .lbl-robot .lr-bt,
+body.clean .lbl-dish,
+body.clean .lbl-ku,
+body.clean .lbl-gate,
+body.clean .lbl-cab .cl,
+body.clean .lbl-cab .ct { display: none !important; }
+body.clean .lbl-cab { opacity: .5; background: transparent; }
+body.clean .lbl-cab .cn { width: 16px; height: 16px; font-size: 10px; background: rgba(8, 8, 22, .35); box-shadow: none; border-width: 1px; }
 @media (max-width: 640px) {
   .view, body.pres .view { height: 72dvh; min-height: 18rem; }
   .camtools { inset-block-end: 2.7rem; inset-block-start: auto; flex-wrap: nowrap; overflow: auto; }

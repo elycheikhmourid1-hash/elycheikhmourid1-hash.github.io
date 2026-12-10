@@ -124,6 +124,7 @@ function approve(id) {
   m.tDecided = m.tStart = Date.now();
   m.readings = makeReadings(m);
   S.robots[rid].mission = m.id; S.robots[rid].state = 'walking';
+  releaseShowcase(rid);
   addLog(m.by, 'approve', { id: m.id, kind: m.kind, robot: rid }, m.tDecided);
   addLog('robot:' + rid, 'start', { id: m.id }, m.tStart);
   toast(t('toast_approved'));
@@ -194,6 +195,12 @@ function routeFor(m) {
     { t: 'walk', pts: rest, face: null, cap: 'cap_night2', st: 'walking', night: true }, { t: 'walk', pts: [dock], face: Y, cap: 'cap_return', st: 'returning', night: true }];
 }
 const WALK_SPEED = 2.6;
+/* Visual patrol used only by the clean live view, so a stream shows the robots moving. It is not a mission and writes no audit row. */
+const SHOW_PATH = {
+  'R-01': [{ x: -8.4, z: 1.4 }, { x: -5.5, z: -2.1 }, { x: -1.2, z: -1.4 }, { x: 3.6, z: -0.8 }, { x: 1.2, z: 2.2 }, { x: -6.5, z: 2.6 }],
+  'R-02': [{ x: -12.2, z: 2.2 }, { x: -12.2, z: -7.2 }, { x: 0, z: -7.2 }, { x: 12.2, z: -7.2 }, { x: 12.2, z: 7.2 }, { x: 0.2, z: 7.3 }, { x: -7.2, z: 3.2 }]
+};
+const showTok = { 'R-01': 0, 'R-02': 0 };
 function estSecs(steps, start) {
   let px = start.x, pz = start.z, tot = 0;
   steps.forEach(s => { if (s.t === 'pause') s.est = s.secs; else { let L = 0; s.pts.forEach(p => { L += Math.hypot(p.x - px, p.z - pz); px = p.x; pz = p.z; }); s.est = L / WALK_SPEED; } tot += s.est; });
@@ -201,17 +208,76 @@ function estSecs(steps, start) {
 }
 
 /* ---------- movement backend: Three.js scene or timer fallback ---------- */
+const fbJobs = {};
+function cancelFbWalk(rid) {
+  const job = fbJobs[rid]; if (!job) return;
+  clearInterval(job.iv); delete fbJobs[rid]; job.res(false);
+}
 function walk(rid, pts, o) {
   if (SC) return SC.walk(rid, pts, { speed: WALK_SPEED, onProgress: o.onProgress, finalYaw: o.finalYaw });
+  cancelFbWalk(rid);
   return new Promise(res => {
     let p = fbPos[rid], i = 0, done = 0, total = 0, px = p.x, pz = p.z; pts.forEach(q => { total += Math.hypot(q.x - px, q.z - pz); px = q.x; pz = q.z; });
     const ep = S.epoch, iv = setInterval(() => {
-      if (S.epoch !== ep) { clearInterval(iv); return; }
+      if (S.epoch !== ep) { clearInterval(iv); delete fbJobs[rid]; res(false); return; }
       let step = WALK_SPEED * SPEED * 0.04;
       while (step > 0 && i < pts.length) { const dx = pts[i].x - p.x, dz = pts[i].z - p.z, d = Math.hypot(dx, dz); if (d <= step) { p.x = pts[i].x; p.z = pts[i].z; step -= d; done += d; i++; } else { p.x += dx / d * step; p.z += dz / d * step; done += step; step = 0; } }
       p.yaw = o.finalYaw; o.onProgress && o.onProgress(Math.min(1, done / Math.max(0.1, total)));
-      if (i >= pts.length) { clearInterval(iv); res(true); }
+      if (i >= pts.length) { clearInterval(iv); delete fbJobs[rid]; res(true); }
     }, 40);
+    fbJobs[rid] = { iv, res };
+  });
+}
+function releaseShowcase(rid) {
+  const rb = S.robots[rid]; if (!rb) return;
+  rb._show = false; showTok[rid]++;
+  if (SC) SC.cancelWalk(rid); else cancelFbWalk(rid);
+}
+function parkShowcase(rid) {
+  const rb = S.robots[rid]; if (!rb || rb.mission) return;
+  rb._show = false; rb.state = 'docked';
+  if (SC) SC.park(rid);
+  else { cancelFbWalk(rid); const d = LAYOUT.docks[rid]; if (fbPos[rid]) { fbPos[rid].x = d.x; fbPos[rid].z = d.z; fbPos[rid].yaw = LAYOUT.dockYaw; } }
+}
+function stopShowcase(onlyId) {
+  (onlyId ? [onlyId] : ROBOT_IDS).forEach(rid => { showTok[rid]++; parkShowcase(rid); });
+  renderRobotBits();
+}
+async function showcaseRobot(rid, tok) {
+  if (rid === 'R-02') await sleep(700);
+  if (tok !== showTok[rid] || !document.body.classList.contains('clean')) return;
+  while (tok === showTok[rid] && document.body.classList.contains('clean')) {
+    const rb = S.robots[rid];
+    if (!rb || rb.mission) { if (rb) rb._show = false; await sleep(400); continue; }
+    rb._show = true; rb.state = 'walking';
+    if (SC) SC.setMode(rid, 'walk');
+    renderRobotBits();
+    await walk(rid, SHOW_PATH[rid], { finalYaw: rid === 'R-01' ? 0.5 : -Math.PI / 2, onProgress: () => {} });
+    if (tok !== showTok[rid] || !document.body.classList.contains('clean')) break;
+    const mid = S.robots[rid];
+    if (!mid || mid.mission) { if (mid) mid._show = false; continue; }
+    mid.state = 'inspecting'; if (SC) SC.setMode(rid, 'scan'); renderRobotBits();
+    await sleep(1400);
+    if (tok !== showTok[rid] || !document.body.classList.contains('clean')) break;
+    const back = S.robots[rid];
+    if (!back || back.mission) { if (back) back._show = false; continue; }
+    back.state = 'returning'; if (SC) SC.setMode(rid, 'walk'); renderRobotBits();
+    const dock = LAYOUT.docks[rid];
+    await walk(rid, [{ x: dock.x, z: dock.z }], { finalYaw: LAYOUT.dockYaw, onProgress: () => {} });
+    if (tok !== showTok[rid] || !document.body.classList.contains('clean')) break;
+    const home = S.robots[rid];
+    if (!home || home.mission) { if (home) home._show = false; continue; }
+    home.state = 'docked'; if (SC) SC.setMode(rid, 'docked'); renderRobotBits();
+    await sleep(800);
+  }
+}
+function startShowcase(onlyId) {
+  if (!document.body.classList.contains('clean')) return;
+  (onlyId ? [onlyId] : ROBOT_IDS).forEach(rid => {
+    const rb = S.robots[rid];
+    if (!rb || rb.mission || rb._show) return;
+    showTok[rid]++;
+    showcaseRobot(rid, showTok[rid]);
   });
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -263,7 +329,8 @@ function complete(m) {
   addLog('robot:' + rid, 'complete', { id: m.id }, m.tEnd);
   addLog('system', 'report', { id: m.id }, m.tEnd);
   toast(t('toast_done')); afterChange();
-  openReport({ type: 'mission', id: m.id });
+  if (document.body.classList.contains('clean')) startShowcase(rid);
+  else openReport({ type: 'mission', id: m.id });
 }
 
 /* ---------- alerts (SIMULATED, generic device names, not real logs) ---------- */
@@ -759,6 +826,8 @@ function applyStatic() {
   $$('#langs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   $('#to2d').href = '../?lang=' + lang;
   $('#pres-t').textContent = t(document.body.classList.contains('pres') ? 'pres_off' : 'pres_on');
+  const cleanBtn = $('#clean'); if (cleanBtn) cleanBtn.setAttribute('aria-pressed', document.body.classList.contains('clean') ? 'true' : 'false');
+  const cleanT = $('#clean-t'); if (cleanT) cleanT.textContent = t(document.body.classList.contains('clean') ? 'clean_off' : 'clean_on');
   $('#fs-t').textContent = t(document.fullscreenElement ? 'fs_off' : 'fs_on');
   $('#wa').title = 'WhatsApp';
 }
@@ -817,9 +886,27 @@ function bindSheets() {
 function renderAll() { applyStatic(); renderTemplates(); if (LV) LV.render(); renderQueue(); renderHud(); renderCmd(); renderAlerts(); renderAudit(); renderAbout(); relabel(); renderRobotBits(); updateDots(); selectTab(S.tab); if (S.report) paintReport(); refreshSheetTitle(); syncMap3d(); }
 function setLang(l) { lang = l; try { localStorage.setItem(LS_LANG, l); } catch (e) { /* ignore */ } const u = new URL(location.href); u.searchParams.set('lang', l); history.replaceState(null, '', u); renderAll(); }
 
+function setLiveParam(on) {
+  try {
+    const u = new URL(location.href);
+    if (on) u.searchParams.set('live', '1'); else u.searchParams.delete('live');
+    if (u.href !== location.href) history.replaceState(null, '', u);
+  } catch (e) { /* ignore */ }
+}
+function setClean(on) {
+  on = !!on;
+  const was = document.body.classList.contains('clean');
+  document.body.classList.toggle('clean', on);
+  const chrome = $('#live-chrome'); if (chrome) chrome.hidden = !on;
+  const btn = $('#clean'); if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const ct = $('#clean-t'); if (ct) ct.textContent = t(on ? 'clean_off' : 'clean_on');
+  setLiveParam(on);
+  if (on && !was) { closeSheet(); if (mapOn) setMapMode(false); startShowcase(); }
+  else if (!on && was) stopShowcase();
+}
 function setPres(on) {
   document.body.classList.toggle('pres', on); $('#pres').setAttribute('aria-pressed', on); $('#pres-t').textContent = t(on ? 'pres_off' : 'pres_on');
-  if (on && SC && !SC.cinematic) { /* leave camera as the presenter set it */ }
+  if (on) setClean(true);
 }
 function toggleFs() {
   if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
@@ -832,10 +919,12 @@ function followToggle() {
 }
 
 function resetDemo() {
+  ROBOT_IDS.forEach(id => { showTok[id]++; });
   S = freshState(); fbPos = {}; ROBOT_IDS.forEach(id => { fbPos[id] = { x: LAYOUT.docks[id].x, z: LAYOUT.docks[id].z, yaw: 0 }; });
   if (SC) { SC.resetRobots(); SC.setBeam(null); SC.setHeat(null); SC.setNight(false); SC.setLocked(false); }
   hideFx(); seed(); closeReport(); renderAll();
   if (LV) { LV.resetArm(); LV.checkWind(); LV.checkRain(); LV.applyPointing(); }
+  if (document.body.classList.contains('clean')) startShowcase();
 }
 function seed() {
   const now = Date.now();
@@ -848,7 +937,8 @@ function tick() {
   $('#clock').textContent = fClock(Date.now());
   ROBOT_IDS.forEach(id => {
     const rb = S.robots[id];
-    if (rb.state === 'docked') rb.batt = Math.min(100, rb.batt + 0.35);
+    if (rb._show) { /* showcase patrol holds the charge so a long stream does not empty the battery */ }
+    else if (rb.state === 'docked') rb.batt = Math.min(100, rb.batt + 0.35);
     else rb.batt = Math.max(5, rb.batt - (rb.state === 'inspecting' ? 0.1 : 0.22) * Math.min(SPEED, 3));
   });
   renderRobotBits();
@@ -894,6 +984,20 @@ async function init() {
   $$('#langs button').forEach(b => b.addEventListener('click', () => setLang(b.dataset.lang)));
   $$('#tabs [role=tab]').forEach(b => b.addEventListener('click', () => selectTab(b.dataset.tab)));
   $('#pres').addEventListener('click', () => setPres(!document.body.classList.contains('pres')));
+  const cleanBtnEl = $('#clean'); if (cleanBtnEl) cleanBtnEl.addEventListener('click', () => setClean(!document.body.classList.contains('clean')));
+  const liveRestore = $('#live-restore'); if (liveRestore) liveRestore.addEventListener('click', e => { e.stopPropagation(); setClean(false); });
+  let viewTap = null;
+  $('#view').addEventListener('pointerdown', e => {
+    if (!document.body.classList.contains('clean')) return;
+    if (e.target.closest && e.target.closest('.live-chrome')) return;
+    viewTap = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  });
+  $('#view').addEventListener('pointerup', e => {
+    if (!viewTap || e.pointerId !== viewTap.id) { viewTap = null; return; }
+    const dx = e.clientX - viewTap.x, dy = e.clientY - viewTap.y; viewTap = null;
+    if (!document.body.classList.contains('clean')) return;
+    if (dx * dx + dy * dy <= 144) setClean(false);
+  });
   $('#fs').addEventListener('click', toggleFs);
   document.addEventListener('fullscreenchange', () => { $('#fs-t').textContent = t(document.fullscreenElement ? 'fs_off' : 'fs_on'); $('#fs').setAttribute('aria-pressed', !!document.fullscreenElement); });
   $$('#camtools [data-cam]').forEach(b => b.addEventListener('click', () => { if (SC) { SC.flyTo(b.dataset.cam); $('#cam-follow').setAttribute('aria-pressed', 'false'); } }));
@@ -911,6 +1015,7 @@ async function init() {
   $('#rp-close').addEventListener('click', closeReport);
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !$('#report').hidden) { closeReport(); return; }
+    if (e.key === 'Escape' && document.body.classList.contains('clean')) { setClean(false); return; }
     if (e.key === 'Escape' && sheetKind) { closeSheet(); return; }
     if (/^(INPUT|SELECT|TEXTAREA)$/.test((e.target || {}).tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -920,6 +1025,7 @@ async function init() {
     else if (SC && k === '1') SC.flyTo('overview'); else if (SC && k === '2') SC.flyTo('dish'); else if (SC && k === '3') SC.flyTo('cabinets');
   });
   if (qs.get('pres') === '1') setPres(true);
+  else if (qs.get('live') === '1') setClean(true);
   if (qs.get('cine') === '1') setCine(true);
   if (qs.get('map') === '1') setMapMode(true);
   setInterval(tick, 1000); tick();

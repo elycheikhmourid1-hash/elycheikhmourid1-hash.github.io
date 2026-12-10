@@ -339,6 +339,12 @@ export async function createScene(container, opts = {}) {
     r.lens.material.color.set(scanning ? 0xff3b6b : 0xff5ad1);
   }
 
+  function endWalk(r, ok) {
+    const res = r.walk && r.walk.resolve;
+    r.walk = null; r.speed = 0;
+    if (res) res(!!ok);
+  }
+
   const api = {
     renderer, scene, camera, controls, robots, LAYOUT, THREE,
     onFollowChange: null,
@@ -353,8 +359,13 @@ export async function createScene(container, opts = {}) {
       });
     },
     setMode(id, m) { robots[id].mode = m; },
-    cancelWalk(id) { const r = robots[id]; r.walk = null; r.speed = 0; },
-    resetRobots() { Object.keys(robots).forEach(id => { const r = robots[id], d = LAYOUT.docks[id]; r.walk = null; r.speed = 0; r.root.position.set(d.x, 0.11, d.z); r.yaw = r.dockYaw; r.mode = 'docked'; }); },
+    cancelWalk(id) { const r = robots[id]; if (r) endWalk(r, false); },
+    park(id) {
+      const r = robots[id]; if (!r) return;
+      endWalk(r, false);
+      const d = LAYOUT.docks[id]; r.root.position.set(d.x, 0.11, d.z); r.yaw = r.dockYaw; r.mode = 'docked';
+    },
+    resetRobots() { Object.keys(robots).forEach(id => { const r = robots[id], d = LAYOUT.docks[id]; endWalk(r, false); r.root.position.set(d.x, 0.11, d.z); r.yaw = r.dockYaw; r.mode = 'docked'; }); },
     robotPos(id) { return robots[id].root.position; },
     headWorld(id, out) { return robots[id].head.getWorldPosition(out || new THREE.Vector3()); },
     setHeat(temps, hotLimit = 55) {           // temps: {A:41,B:63,...} or null to hide
